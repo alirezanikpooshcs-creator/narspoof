@@ -49,3 +49,4 @@ Pick **From** and **To**, set a speed in km/h, and press **Start**. The app asks
 | `Neshan.kt` | Calls Neshan's `/v4/direction` and turns the response into a `Route` |
 | `SpoofService.kt` | Foreground service: fetches the route, then sends a location to the GPS, network and fused providers once a second |
 | `MainActivity.kt` | The single screen |
+# narspoof
