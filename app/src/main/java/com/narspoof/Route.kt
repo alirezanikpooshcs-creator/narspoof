@@ -16,8 +16,17 @@ val StraightLineRoutes = RouteProvider { from, to -> Route(listOf(from.location,
 
 data class RoutePoint(val position: LatLng, val bearingDegrees: Float)
 
-/** A polyline, with the position at any distance travelled along it. */
-class Route(private val points: List<LatLng>) {
+/** The trip reaches points[pointIndex] [seconds] after departure. */
+data class Timing(val pointIndex: Int, val seconds: Double)
+
+data class Progress(val meters: Double, val speedMps: Double)
+
+/**
+ * A polyline, with the position at any distance travelled along it. With [timings] (from
+ * Neshan's per-step durations) it also knows how far along you are at any time, so each
+ * stretch moves at its own speed.
+ */
+class Route(private val points: List<LatLng>, timings: List<Timing> = emptyList()) {
 
     init {
         require(points.size >= 2) { "A route needs at least two points" }
@@ -28,7 +37,27 @@ class Route(private val points: List<LatLng>) {
         for (i in 1 until points.size) acc[i] = acc[i - 1] + distanceMeters(points[i - 1], points[i])
     }
 
+    // (metres, seconds) from the start, both increasing; empty if there are no travel times
+    private val schedule: List<Pair<Double, Double>> =
+        if (timings.isEmpty()) emptyList()
+        else listOf(0.0 to 0.0) + timings.map { cumulative[it.pointIndex] to it.seconds }
+
     val lengthMeters: Double get() = cumulative.last()
+
+    val hasTravelTimes: Boolean get() = schedule.size >= 2 && durationSeconds > 0
+
+    val durationSeconds: Double get() = schedule.lastOrNull()?.second ?: 0.0
+
+    /** Distance covered and current speed [seconds] after departure. Needs [hasTravelTimes]. */
+    fun progressAt(seconds: Double): Progress {
+        val next = schedule.indexOfFirst { it.second > seconds }
+        if (next == -1) return Progress(lengthMeters, 0.0) // arrived
+        if (next == 0) return Progress(0.0, 0.0) // before departure
+        val (m0, t0) = schedule[next - 1]
+        val (m1, t1) = schedule[next]
+        val speed = (m1 - m0) / (t1 - t0)
+        return Progress(m0 + speed * (seconds - t0), speed)
+    }
 
     /** Where you are after travelling [meters] from the start. Stays at the end once past it. */
     fun positionAt(meters: Double): RoutePoint {

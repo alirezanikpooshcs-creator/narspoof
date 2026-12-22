@@ -3,6 +3,10 @@
     <string name="from">From</string>
     <string name="to">To</string>
     <string name="speed_kmh">Speed (km/h)</string>
+    <string name="speed_hint">Empty: Neshan\'s live-traffic speeds</string>
+    <string name="add_place">Add place</string>
+    <string name="remove_place">Remove place</string>
+    <string name="neshan_api_key">Neshan API key</string>
     <string name="start">Start</string>
     <string name="stop">Stop</string>
     <string name="setup_hint">One-time setup: turn on Developer options, then set NarSpoof as the \"mock location app\".</string>

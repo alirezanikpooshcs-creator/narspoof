@@ -38,6 +38,26 @@
             android:layout_width="match_parent"
             android:layout_height="48dp" />
 
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/add_place"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/add_place" />
+
+            <Button
+                android:id="@+id/remove_place"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/remove_place" />
+        </LinearLayout>
+
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -49,9 +69,9 @@
             android:id="@+id/speed"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:hint="@string/speed_hint"
             android:importantForAutofill="no"
-            android:inputType="numberDecimal"
-            android:text="40" />
+            android:inputType="numberDecimal" />
 
         <Button
             android:id="@+id/toggle"
@@ -79,5 +99,12 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/open_developer_options" />
+
+        <Button
+            android:id="@+id/api_key"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/neshan_api_key" />
     </LinearLayout>
 </ScrollView>

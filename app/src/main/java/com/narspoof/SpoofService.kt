@@ -29,13 +29,12 @@ class SpoofService : Service() {
 
     companion object {
         private const val TAG = "SpoofService"
-        private const val EXTRA_FROM = "from"
-        private const val EXTRA_TO = "to"
         private const val EXTRA_SPEED_KMH = "speed_kmh"
         private const val CHANNEL_ID = "spoofing"
         private const val NOTIFICATION_ID = 1
         private const val TICK_MS = 1000L
         private const val ALTITUDE_M = 1200.0 // roughly central Tehran
+        private const val DEFAULT_SPEED_KMH = 40.0 // when there are no travel times and no speed typed
 
         /** What the screen shows. Read and written on the main thread only. */
         var status = "Idle. Pick two places and press Start."
@@ -50,12 +49,25 @@ class SpoofService : Service() {
             listener?.invoke()
         }
 
-        fun start(context: Context, from: Place, to: Place, speedKmh: Double) {
+        /** [speedKmh] null means: move at Neshan's live-traffic speeds. */
+        fun start(context: Context, from: Place, to: Place, speedKmh: Double?) {
             val intent = Intent(context, SpoofService::class.java)
-                .putExtra(EXTRA_FROM, from.id)
-                .putExtra(EXTRA_TO, to.id)
-                .putExtra(EXTRA_SPEED_KMH, speedKmh)
+            putPlace(intent, "from", from)
+            putPlace(intent, "to", to)
+            if (speedKmh != null) intent.putExtra(EXTRA_SPEED_KMH, speedKmh)
             context.startForegroundService(intent)
+        }
+
+        private fun putPlace(intent: Intent, key: String, place: Place) {
+            intent.putExtra("${key}_name", place.name)
+                .putExtra("${key}_lat", place.location.lat)
+                .putExtra("${key}_lng", place.location.lng)
+        }
+
+        private fun getPlace(intent: Intent?, key: String): Place? {
+            if (intent == null || !intent.hasExtra("${key}_lat")) return null
+            val name = intent.getStringExtra("${key}_name") ?: return null
+            return Place(name, LatLng(intent.getDoubleExtra("${key}_lat", 0.0), intent.getDoubleExtra("${key}_lng", 0.0)))
         }
 
         fun stop(context: Context) {
@@ -63,9 +75,6 @@ class SpoofService : Service() {
         }
     }
 
-    // Road routes need a Neshan API key (see README); without one, trips go in a straight line.
-    private val roadRoutes: RouteProvider? =
-        BuildConfig.NESHAN_API_KEY.takeIf { it.isNotBlank() }?.let { NeshanRoutes(it) }
     private val network = Executors.newSingleThreadExecutor()
     private var tripId = 0 // bumped on every start/stop so a late route reply is ignored
 
@@ -83,20 +92,27 @@ class SpoofService : Service() {
     private var destination: Place? = null
     private var tripLabel = ""
     private var routeNote = ""
-    private var speedMps = 0.0
+    private var fixedSpeedMps: Double? = null // null: follow the route's travel times
     private var startedAt = 0L
 
     private val tick = object : Runnable {
         override fun run() {
             val route = route ?: return
-            val travelled = speedMps * (SystemClock.elapsedRealtime() - startedAt) / 1000.0
-            val arrived = travelled >= route.lengthMeters
-            pushLocation(route.positionAt(travelled), if (arrived) 0f else speedMps.toFloat())
+            val elapsed = (SystemClock.elapsedRealtime() - startedAt) / 1000.0
+            val fixed = fixedSpeedMps
+            val now = if (fixed != null) Progress(fixed * elapsed, fixed) else route.progressAt(elapsed)
+            val arrived = now.meters >= route.lengthMeters
+            pushLocation(route.positionAt(now.meters), if (arrived) 0f else now.speedMps.toFloat())
 
             val progress = if (arrived) {
                 "Arrived at ${destination?.name}. Holding position."
             } else {
-                "%.1f / %.1f km".format(travelled / 1000, route.lengthMeters / 1000)
+                val secondsLeft = if (fixed != null) (route.lengthMeters - now.meters) / fixed
+                else route.durationSeconds - elapsed
+                "%.1f / %.1f km · %.0f km/h · %d min left".format(
+                    now.meters / 1000, route.lengthMeters / 1000, now.speedMps * 3.6,
+                    Math.ceil(secondsLeft / 60).toInt(),
+                )
             }
             publish("$tripLabel\n$routeNote\n$progress", true)
             notificationManager.notify(NOTIFICATION_ID, buildNotification("$progress · $tripLabel"))
@@ -122,10 +138,10 @@ class SpoofService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
 
-        val from = TEHRAN_PLACES.find { it.id == intent?.getStringExtra(EXTRA_FROM) }
-        val to = TEHRAN_PLACES.find { it.id == intent?.getStringExtra(EXTRA_TO) }
-        val speedKmh = intent?.getDoubleExtra(EXTRA_SPEED_KMH, 0.0) ?: 0.0
-        if (from == null || to == null || speedKmh <= 0) {
+        val from = getPlace(intent, "from")
+        val to = getPlace(intent, "to")
+        val speedKmh = intent?.takeIf { it.hasExtra(EXTRA_SPEED_KMH) }?.getDoubleExtra(EXTRA_SPEED_KMH, 0.0)
+        if (from == null || to == null || (speedKmh != null && speedKmh <= 0)) {
             publish("Missing trip details.", false)
             stopSelf()
             return START_NOT_STICKY
@@ -143,16 +159,22 @@ class SpoofService : Service() {
         handler.removeCallbacks(tick)
         route = null
         val id = ++tripId
+        val apiKey = Prefs(this).neshanApiKey
         publish("${from.name} → ${to.name}\nGetting the route…", true)
         network.execute {
-            val (found, note) = findRoute(from, to)
+            val (found, source) = findRoute(from, to, apiKey)
             handler.post {
                 if (id != tripId) return@post // stopped or restarted meanwhile
+                val (speed, speedNote) = when {
+                    speedKmh != null -> speedKmh / 3.6 to "%.0f km/h (your speed)".format(speedKmh)
+                    found.hasTravelTimes -> null to "Neshan's live-traffic speeds"
+                    else -> DEFAULT_SPEED_KMH / 3.6 to "%.0f km/h (no travel times)".format(DEFAULT_SPEED_KMH)
+                }
                 route = found
                 destination = to
                 tripLabel = "${from.name} → ${to.name}"
-                routeNote = note
-                speedMps = speedKmh / 3.6
+                routeNote = "$source\n$speedNote"
+                fixedSpeedMps = speed
                 startedAt = SystemClock.elapsedRealtime()
                 tick.run()
             }
@@ -161,11 +183,10 @@ class SpoofService : Service() {
     }
 
     /** Runs on the network thread. Falls back to a straight line, with the reason as the note. */
-    private fun findRoute(from: Place, to: Place): Pair<Route, String> {
-        val roads = roadRoutes
-            ?: return StraightLineRoutes.route(from, to) to "Straight line (no Neshan API key set)"
+    private fun findRoute(from: Place, to: Place, apiKey: String): Pair<Route, String> {
+        if (apiKey.isBlank()) return StraightLineRoutes.route(from, to) to "Straight line (no Neshan API key set)"
         return try {
-            roads.route(from, to) to "Road route from Neshan"
+            NeshanRoutes(apiKey).route(from, to) to "Road route from Neshan"
         } catch (e: Exception) {
             Log.w(TAG, "Neshan route failed", e)
             StraightLineRoutes.route(from, to) to "Straight line (Neshan failed: ${e.message ?: e.javaClass.simpleName})"
