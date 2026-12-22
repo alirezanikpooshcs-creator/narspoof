@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">NarSpoof</string>
+    <string name="from">From</string>
+    <string name="to">To</string>
+    <string name="speed_kmh">Speed (km/h)</string>
+    <string name="start">Start</string>
+    <string name="stop">Stop</string>
+    <string name="setup_hint">One-time setup: turn on Developer options, then set NarSpoof as the \"mock location app\".</string>
+    <string name="open_developer_options">Open developer options</string>
+</resources>

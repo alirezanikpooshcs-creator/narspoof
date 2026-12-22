@@ -1,0 +1,39 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch: # adds a "Run workflow" button on the Actions tab
+
+jobs:
+  build:
+    # Pinned: this image has Android SDK 36 preinstalled.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "9.8.0"
+
+      - name: Add Neshan API key
+        env:
+          NESHAN_API_KEY: ${{ secrets.NESHAN_API_KEY }}
+        run: |
+          if [ -z "$NESHAN_API_KEY" ]; then
+            echo "::warning::Secret NESHAN_API_KEY is not set; trips will use straight lines."
+          fi
+          echo "neshan.apiKey=$NESHAN_API_KEY" > local.properties
+
+      - name: Build debug APK
+        run: gradle assembleDebug
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: narspoof-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
